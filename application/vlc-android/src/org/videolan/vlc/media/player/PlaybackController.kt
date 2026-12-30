@@ -320,7 +320,8 @@ class PlaybackController(
                 }
             }
             media.setEventListener(eventHandler)
-            player.startPlayback(media, eventHandler, start)
+            val videoLater = (flags or mw.flags) and MediaWrapper.MEDIA_VIDEO == 0
+            player.startPlayback(media, eventHandler, start, videoLater)
             player.setSlaves(media, mw)
             if (browserAudioActive) player.setVolume(0)
             playlistManager.newMedia = true
