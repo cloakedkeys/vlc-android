@@ -76,7 +76,7 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
     }
 
     private var mediaplayerEventListener: MediaPlayerEventListener? = null
-    internal suspend fun startPlayback(media: IMedia, listener: MediaPlayerEventListener, time: Long) {
+    internal suspend fun startPlayback(media: IMedia, listener: MediaPlayerEventListener, time: Long, videoLater: Boolean = false) {
         mediaplayerEventListener = listener
         resetPlaybackState(time, media.duration)
         mediaplayer.setEventListener(null)
@@ -90,6 +90,8 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
                 mediaplayer.setEqualizer(null)
             }
             mediaplayer.setVideoTitleDisplay(MediaPlayer.Position.Disable, 0)
+            // Started with the video track off (":no-video"); it is turned on once the surface comes
+            resyncVideo = videoLater
             mediaplayer.play()
         }
     }
@@ -343,6 +345,7 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
                     MediaPlayer.Event.PositionChanged -> {
                         lastPosition = event.positionChanged
                     }
+                    MediaPlayer.Event.Vout -> onVoutChanged(event.voutCount)
                 }
                 mediaplayerEventListener?.onEvent(event)
             }
@@ -352,6 +355,26 @@ class PlayerController(val context: Context) : IVLCVout.Callback, MediaPlayer.Ev
     @JvmOverloads
     fun updateProgress(newTime: Long = progress.value?.time ?: 0L, newLength: Long = progress.value?.length ?: 0L) {
         progress.value = progress.value?.apply { time = newTime; length = newLength }
+    }
+
+    /**
+     * A video track turned on during playback starts its decoder without a preroll. With some
+     * streams (HLS with a hardware decoder) every picture then stays too late and is dropped,
+     * leaving a black screen while the audio plays. Seeking to the current time prerolls it.
+     */
+    private var resyncVideo = false
+
+    private fun onVoutChanged(voutCount: Int) {
+        if (voutCount == 0) {
+            if (isPlaying()) resyncVideo = true
+            return
+        }
+        if (!resyncVideo) return
+        resyncVideo = false
+        if (!seekable || mediaplayer.isReleased || !mediaplayer.hasMedia()) return
+        // Right after a start the player has no time yet: stay at the start position
+        val time = mediaplayer.time.takeIf { it > 0L } ?: lastTime
+        mediaplayer.setTime(time, false)
     }
 
     override fun onEvent(event: MediaPlayer.Event?) {
